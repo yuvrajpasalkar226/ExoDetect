@@ -1,21 +1,20 @@
-﻿# Python virtual environments
+﻿# Virtual environment & Python cache
 .venv/
 venv/
-
-# Python cache files
 __pycache__/
 *.pyc
 *.pyo
 
-# Datasets and large model checkpoints
+# Secrets & environment files (safety net)
+.env
+*.key
+*.pem
+
+# Large datasets & model weights (keep repo lightweight)
 data/
 checkpoints/
-*.pt
-*.pth
-*.fits
-*.csv
 
-# OS and editor clutter
+# OS / IDE junk
 .DS_Store
 Thumbs.db
 .vscode/

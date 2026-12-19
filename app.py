@@ -88,14 +88,22 @@ CUSTOM_CSS = """
         color: #ffffff;
     }
 
-    /* Chat input bar styling */
-    [data-testid="stBottom"] {
-        background-color: #0f1115;
+    /* Floating transparent chat input bar */
+    [data-testid="stBottom"],
+    [data-testid="stBottom"] > div,
+    [data-testid="stBottomBlockContainer"] {
+        background: transparent !important;
+        background-color: transparent !important;
+        pointer-events: none;
     }
     [data-testid="stChatInput"] {
-        background-color: #171a21;
+        background-color: rgba(23, 26, 33, 0.90) !important;
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
         border: 1px solid #2c313c;
         border-radius: 14px;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+        pointer-events: auto;
     }
     [data-testid="stChatInput"] textarea {
         color: #eceef2 !important;
