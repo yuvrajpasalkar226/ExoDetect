@@ -1,6 +1,9 @@
 # ExoDetect
 
 **ExoDetect** is an end-to-end exoplanet transit discovery and vetting system built from scratch in PyTorch. Given only a NASA Kepler/TESS star identifier (or a raw `time, flux` light-curve CSV), ExoDetect runs a blind Box Least Squares (BLS) period search, vets the discovered signal using a custom **23.83M-parameter Multimodal 1D ResNet + Physics MLP**, and estimates the orbiting body's physical radius from transit geometry.
+<p align="center">
+  <img src="assets/app_preview.png" alt="ExoDetect Dark-Mode Discovery Workspace" width="95%"/>
+</p>
 
 ---
 
