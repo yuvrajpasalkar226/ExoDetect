@@ -83,7 +83,7 @@ ExoDetect/
 
 ### 1. Setup Environment
 ```bash
-git clone [https://github.com/](https://github.com/)<YOUR-USERNAME>/ExoDetect.git
+git clone [https://github.com/](https://github.com/)<yuvrajpasalkar226>/ExoDetect.git
 cd ExoDetect
 python -m venv .venv
 # Windows PowerShell:
