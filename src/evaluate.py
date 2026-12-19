@@ -31,7 +31,7 @@ def plot_confusion_matrix(cm, save_path):
     ax.set_yticklabels(labels)
     ax.set_xlabel("Predicted Label")
     ax.set_ylabel("True NASA Label")
-    ax.set_title("ExoDetect — Unseen Test Set Confusion Matrix")
+    ax.set_title("ExoDetect v2 — Unseen Test Set Confusion Matrix")
 
     thresh = cm.max() / 2.0
     for i in range(2):
@@ -45,11 +45,11 @@ def plot_confusion_matrix(cm, save_path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Evaluate ExoDetectNet on the unseen Test Set.")
+    parser = argparse.ArgumentParser(description="Evaluate ExoDetectNet v2 on the unseen Test Set.")
     parser.add_argument("--data-path", type=str, default=DEFAULT_DATA_PATH)
     parser.add_argument("--checkpoint", type=str, default=os.path.join("checkpoints", "best_model.pt"))
     parser.add_argument("--batch-size", type=int, default=32)
-    parser.add_argument("--threshold", type=float, default=0.5)
+    parser.add_argument("--threshold", type=float, default=None, help="Override validation-tuned threshold.")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -65,7 +65,10 @@ def main():
         raise FileNotFoundError(f"Checkpoint not found: {args.checkpoint}. Run src/train.py first.")
 
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    model = ExoDetectNet(dropout=0.2).to(device)
+    threshold = args.threshold if args.threshold is not None else float(checkpoint.get("best_threshold", 0.5))
+    dropout = float(checkpoint.get("dropout", 0.25))
+
+    model = ExoDetectNet(dropout=dropout).to(device)
     model.load_state_dict(checkpoint["model_state_dict"])
     model.eval()
 
@@ -73,10 +76,11 @@ def main():
     all_labels = []
 
     with torch.no_grad():
-        for g_view, l_view, labels in test_loader:
+        for g_view, l_view, phys, labels in test_loader:
             g_view = g_view.to(device)
             l_view = l_view.to(device)
-            logits = model(g_view, l_view)
+            phys = phys.to(device)
+            logits = model(g_view, l_view, phys)
             probs = torch.sigmoid(logits)
 
             all_probs.extend(probs.cpu().numpy())
@@ -84,7 +88,7 @@ def main():
 
     all_probs = np.array(all_probs)
     all_labels = np.array(all_labels)
-    all_preds = (all_probs >= args.threshold).astype(int)
+    all_preds = (all_probs >= threshold).astype(int)
 
     acc = float(accuracy_score(all_labels, all_preds))
     prec = float(precision_score(all_labels, all_preds, zero_division=0))
@@ -95,24 +99,23 @@ def main():
     tn, fp, fn, tp = cm.ravel()
 
     print("=" * 70)
-    print(f"ExoDetect Test Evaluation (Checkpoint Epoch {checkpoint.get('epoch', '?')})")
+    print(f"ExoDetect v2 Test Evaluation (Checkpoint Epoch {checkpoint.get('epoch', '?')})")
     print(f"Test Signals : {len(all_labels)} | Unique Unseen Stars : {meta['test_stars']}")
-    print(f"Threshold    : {args.threshold:.2f}")
+    print(f"Threshold    : {threshold:.2f} (tuned on Validation Set)")
     print("=" * 70)
-    print(f"Accuracy     : {acc:.3f}")
+    print(f"Accuracy     : {acc:.3f} ({acc * 100:.1f}%)")
     print(f"Precision    : {prec:.3f}")
     print(f"Recall       : {rec:.3f}")
     print(f"F1 Score     : {f1:.3f}")
     print(f"ROC-AUC      : {auc:.3f}")
     print("-" * 70)
-    print(f"Confusion Matrix:")
+    print("Confusion Matrix:")
     print(f"  True Negatives  (Correct False Positives) : {tn}")
     print(f"  False Positives (False Alarms)            : {fp}")
     print(f"  False Negatives (Missed Planets)          : {fn}")
     print(f"  True Positives  (Caught Planets)          : {tp}")
     print("=" * 70)
 
-    # Error analysis on exact NASA KOI signals
     test_idx = meta["test_idx"]
     kepids = meta["kepids"][test_idx]
     kepoi_names = meta["kepoi_names"][test_idx]
@@ -126,11 +129,11 @@ def main():
             false_negatives.append((str(kepoi_names[i]), int(kepids[i]), float(all_probs[i])))
 
     print(f"\nFalse-Positive Analysis ({len(false_positives)} false alarms):")
-    for name, kid, p in sorted(false_positives, key=lambda x: -x[2]):
+    for name, kid, p in sorted(false_positives, key=lambda x: -x[2])[:10]:
         print(f"  {name:10s} (KIC {kid}) | Model Prob: {p:.3f} | True: FALSE POSITIVE")
 
     print(f"\nFalse-Negative Analysis ({len(false_negatives)} missed planets):")
-    for name, kid, p in sorted(false_negatives, key=lambda x: x[2]):
+    for name, kid, p in sorted(false_negatives, key=lambda x: x[2])[:10]:
         print(f"  {name:10s} (KIC {kid}) | Model Prob: {p:.3f} | True: CONFIRMED PLANET")
 
     cm_path = os.path.join("checkpoints", "confusion_matrix.png")
@@ -141,7 +144,7 @@ def main():
         "checkpoint_epoch": int(checkpoint.get("epoch", -1)),
         "test_signals": int(len(all_labels)),
         "test_unique_stars": int(meta["test_stars"]),
-        "threshold": args.threshold,
+        "threshold": threshold,
         "accuracy": acc,
         "precision": prec,
         "recall": rec,

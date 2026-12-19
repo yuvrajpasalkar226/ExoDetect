@@ -5,7 +5,7 @@ import torch.nn as nn
 class ResBlock1D(nn.Module):
     """A 1D Residual Block with two convolutions and a skip connection."""
 
-    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 5, stride: int = 1, dropout: float = 0.2):
+    def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 5, stride: int = 1, dropout: float = 0.25):
         super().__init__()
         padding = kernel_size // 2
 
@@ -17,7 +17,6 @@ class ResBlock1D(nn.Module):
         self.conv2 = nn.Conv1d(out_channels, out_channels, kernel_size, stride=1, padding=padding, bias=False)
         self.bn2 = nn.BatchNorm1d(out_channels)
 
-        # If the channel count or length changes, match dimensions on the skip path
         if stride != 1 or in_channels != out_channels:
             self.shortcut = nn.Sequential(
                 nn.Conv1d(in_channels, out_channels, kernel_size=1, stride=stride, bias=False),
@@ -43,13 +42,14 @@ class ResBlock1D(nn.Module):
 
 class ExoDetectNet(nn.Module):
     """
-    Dual-Branch 1D ResNet for Exoplanet Transit Classification.
+    Multimodal 1D ResNet + Physics MLP for Exoplanet Transit Classification.
     - Global branch processes the full folded orbit (201 points).
     - Local branch processes the zoomed-in transit dip (61 points).
+    - Physics branch processes 4 physical transit features (period, duration, depth, duty cycle).
     - Outputs a raw logit per sample (use sigmoid for probability).
     """
 
-    def __init__(self, dropout: float = 0.2):
+    def __init__(self, dropout: float = 0.25, num_phys_features: int = 4):
         super().__init__()
 
         # Branch 1: Global View (input shape: [batch, 1, 201])
@@ -63,7 +63,7 @@ class ExoDetectNet(nn.Module):
             ResBlock1D(512, 512, kernel_size=5, stride=1, dropout=dropout),
             ResBlock1D(512, 768, kernel_size=5, stride=2, dropout=dropout),
             ResBlock1D(768, 768, kernel_size=5, stride=1, dropout=dropout),
-            nn.AdaptiveAvgPool1d(1),  # Compresses time dimension -> [batch, 768, 1]
+            nn.AdaptiveAvgPool1d(1),
         )
 
         # Branch 2: Local View (input shape: [batch, 1, 61])
@@ -75,12 +75,23 @@ class ExoDetectNet(nn.Module):
             ResBlock1D(256, 256, kernel_size=5, stride=1, dropout=dropout),
             ResBlock1D(256, 512, kernel_size=5, stride=2, dropout=dropout),
             ResBlock1D(512, 512, kernel_size=5, stride=1, dropout=dropout),
-            nn.AdaptiveAvgPool1d(1),  # Compresses time dimension -> [batch, 512, 1]
+            nn.AdaptiveAvgPool1d(1),
         )
 
-        # Fusion Classifier Head (768 + 512 = 1280 combined features)
+        # Branch 3: Physical Transit Parameters (input shape: [batch, 4])
+        self.physics_branch = nn.Sequential(
+            nn.Linear(num_phys_features, 64),
+            nn.BatchNorm1d(64),
+            nn.ReLU(inplace=True),
+            nn.Dropout(dropout),
+            nn.Linear(64, 128),
+            nn.BatchNorm1d(128),
+            nn.ReLU(inplace=True),
+        )
+
+        # Fusion Classifier Head (768 + 512 + 128 = 1408 combined features)
         self.classifier = nn.Sequential(
-            nn.Linear(768 + 512, 512),
+            nn.Linear(768 + 512 + 128, 512),
             nn.BatchNorm1d(512),
             nn.ReLU(inplace=True),
             nn.Dropout(0.4),
@@ -97,17 +108,23 @@ class ExoDetectNet(nn.Module):
         for m in self.modules():
             if isinstance(m, nn.Conv1d):
                 nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
-            elif isinstance(m, (nn.BatchNorm1d,)):
+            elif isinstance(m, nn.BatchNorm1d):
                 nn.init.ones_(m.weight)
                 nn.init.zeros_(m.bias)
             elif isinstance(m, nn.Linear):
                 nn.init.kaiming_normal_(m.weight, nonlinearity="relu")
                 nn.init.zeros_(m.bias)
 
-    def forward(self, global_view: torch.Tensor, local_view: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        global_view: torch.Tensor,
+        local_view: torch.Tensor,
+        phys_feats: torch.Tensor,
+    ) -> torch.Tensor:
         g_feat = self.global_branch(global_view).squeeze(-1)  # [batch, 768]
         l_feat = self.local_branch(local_view).squeeze(-1)    # [batch, 512]
-        combined = torch.cat([g_feat, l_feat], dim=1)         # [batch, 1280]
+        p_feat = self.physics_branch(phys_feats)              # [batch, 128]
+        combined = torch.cat([g_feat, l_feat, p_feat], dim=1) # [batch, 1408]
         logits = self.classifier(combined).squeeze(-1)        # [batch]
         return logits
 
@@ -125,12 +142,13 @@ if __name__ == "__main__":
     print(f"Device               : {device}")
     print(f"Trainable Parameters : {total_params:,} ({total_params / 1e6:.2f}M)")
 
-    # Run a dummy forward pass (batch of 8 fake light curves) to verify shapes
     dummy_global = torch.randn(8, 1, 201, device=device)
     dummy_local = torch.randn(8, 1, 61, device=device)
-    output = model(dummy_global, dummy_local)
+    dummy_phys = torch.randn(8, 4, device=device)
+    output = model(dummy_global, dummy_local, dummy_phys)
 
     print(f"Input global shape   : {tuple(dummy_global.shape)}")
     print(f"Input local shape    : {tuple(dummy_local.shape)}")
+    print(f"Input physics shape  : {tuple(dummy_phys.shape)}")
     print(f"Output logits shape  : {tuple(output.shape)}")
-    print("Model self-test PASSED!")
+    print("Multimodal Model self-test PASSED!")
